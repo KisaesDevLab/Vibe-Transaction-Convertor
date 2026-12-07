@@ -60,8 +60,8 @@ importers:
   apps/api:
     dependencies:
       '@kisaesdevlab/vibe-auth':
-        specifier: ^1.0.14
-        version: 1.0.14(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)
+        specifier: ^1.0.28
+        version: 1.0.28(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)
       '@vibe-tx-converter/exporters':
         specifier: workspace:*
         version: link:../../packages/exporters
@@ -187,8 +187,8 @@ importers:
         specifier: ^3.9.0
         version: 3.10.0(react-hook-form@7.75.0(react@18.3.1))
       '@kisaesdevlab/vibe-auth':
-        specifier: ^1.0.14
-        version: 1.0.14(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)
+        specifier: ^1.0.28
+        version: 1.0.28(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)
       '@tanstack/react-query':
         specifier: ^5.51.0
         version: 5.100.9(react@18.3.1)
@@ -1063,8 +1063,8 @@ packages:
     version: 0.2.0
     engines: {node: '>=20'}
 
-  '@kisaesdevlab/vibe-auth@1.0.14':
-    resolution: {integrity: sha512-EYVLWsK0Z7jHZvxfaj4NBgoOoMwIhbcuC/Ns2Nk5wgy9Srcr9NUBBFtz0N/7yeFoRqK7+aBcQwVGD+FY7Ozj6g==, tarball: https://npm.pkg.github.com/download/@kisaesdevlab/vibe-auth/1.0.14/946821e2cde8c44902523b6d35a1c35f6d725305}
+  '@kisaesdevlab/vibe-auth@1.0.28':
+    resolution: {integrity: sha512-zT21En/QfQf7/Xfa48zqzhZzpgBsHrFjLpOhx0A1PGAhJnP9KYPybi5zdoSexWhsrRxkslCa4uzqq0QCHCzO1A==, tarball: https://npm.pkg.github.com/download/@kisaesdevlab/vibe-auth/1.0.28/b7981ca23b3ab7e8bfb8d7ec0b97467af181e1e0}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -4220,6 +4220,9 @@ packages:
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@alloc/quick-lru@5.2.0': {}
@@ -4737,13 +4740,13 @@ snapshots:
 
   '@kisaes/vibe-ai-client@https://codeload.github.com/KisaesDevLab/Vibe-AI-Router/tar.gz/68d3e4be867eea5f12856ed2a1132911e5de1ac9#path:packages/sdk': {}
 
-  '@kisaesdevlab/vibe-auth@1.0.14(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)':
+  '@kisaesdevlab/vibe-auth@1.0.28(drizzle-orm@0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1))(express@4.22.1)(react@18.3.1)':
     dependencies:
       drizzle-orm: 0.33.0(@types/pg@8.20.0)(@types/react@18.3.28)(pg@8.20.0)(react@18.3.1)
       express: 4.22.1
       jose: 5.10.0
       react: 18.3.1
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.3':
     optional: true
@@ -8231,3 +8234,5 @@ snapshots:
   yocto-queue@0.1.0: {}
 
   zod@3.25.76: {}
+
+  zod@4.6.7: {}

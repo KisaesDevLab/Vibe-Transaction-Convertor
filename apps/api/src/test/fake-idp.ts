@@ -19,6 +19,8 @@ export interface FakeIdpUser {
   groups?: string[];
   roles?: string[];
   amr?: string[];
+  /** IdP session id in the ID token; defaults to `sid-<sub>`. */
+  sid?: string;
 }
 
 export interface FakeIdpOptions {
@@ -83,7 +85,7 @@ export class FakeIdp {
       groups: u.groups,
       roles: u.roles,
       amr: u.amr ?? ['pwd'],
-      sid: `sid-${u.sub}`,
+      sid: u.sid ?? `sid-${u.sub}`,
       ...(o.nonce ? { nonce: o.nonce } : {}),
       at_hash: atHash(o.accessToken),
     };

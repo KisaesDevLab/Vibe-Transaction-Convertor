@@ -38,6 +38,7 @@ import { db as defaultDb, pool as defaultPool, type Db } from '../db/client.js';
 import { sessions } from '../db/schema.js';
 import { clearSessionCookie, readSessionCookie, setSessionCookie } from '../middleware/auth.js';
 import { createSession, logout } from '../services/auth.js';
+import { cookieSecure } from './cookie-flags.js';
 import { logger as appLogger } from './logger.js';
 import { unwrapSecret, wrapSecret } from './secrets.js';
 import {
@@ -112,10 +113,11 @@ const hasControlOrBackslash = (v: string): boolean => {
   return false;
 };
 
-// A same-origin path. The engine's own check only refuses non-'/' values,
-// '//', '/\' and CR/LF, so `/%09/evil.example/x` passes it as
-// `/\t/evil.example/x` — and browsers strip the tab from the Location
-// header, which turns it into the protocol-relative //evil.example/x.
+// A same-origin path. Since vibe-auth 1.0.27 the engine itself refuses
+// control characters and backslashes in return_to (before, `/%09/evil.example/x`
+// passed as `/\t/evil.example/x`, and browsers strip the tab from Location,
+// giving //evil.example/x). Kept as defence in depth: it also refuses
+// anything that resolves off-origin.
 const isSafeReturnTo = (v: string): boolean => {
   if (!v.startsWith('/') || hasControlOrBackslash(v)) return false;
   try {
@@ -199,6 +201,27 @@ export const createTxVibeAuth = (opts: TxVibeAuthOptions = {}): TxVibeAuth => {
       };
     },
 
+    // Test connection from an SSO session (vibe-auth 1.0.21): authentik
+    // answers prompt=login by replacing its own session and sending
+    // back-channel logout for the old sid. The engine holds that logout and,
+    // when the test signed in as the same account, moves this session to the
+    // new sid / ID token here instead of ending it. No step-up is used.
+    async rebindIdentity(req, _res, identity) {
+      const sid = readSessionCookie(req);
+      if (!sid) throw new Error('no current session');
+      const moved = await db
+        .update(sessions)
+        .set({
+          oidcIssuer: identity.issuer,
+          oidcSubject: identity.subject,
+          oidcSid: identity.sid ?? null,
+          oidcIdToken: identity.idToken ? wrap(identity.idToken) : null,
+        })
+        .where(eq(sessions.id, sid))
+        .returning({ id: sessions.id });
+      if (moved.length === 0) throw new Error('current session not found');
+    },
+
     // Back-channel logout. With a resolved user every session of theirs
     // ends (the IdP said this person is signed out); a sid-only token ends
     // just the sessions born from that IdP session.
@@ -248,6 +271,11 @@ export const createTxVibeAuth = (opts: TxVibeAuthOptions = {}): TxVibeAuth => {
     breakglassEmail: BREAKGLASS_EMAIL,
     trustProxy: true,
     syncRoles: true,
+    // Login CSRF (vibe-auth 1.0.28): the per-sign-in cookie set by
+    // /auth/oidc/start and required by the callback is Secure exactly when
+    // the session and CSRF cookies are (SESSION_SECURE, read per request
+    // like theirs), so LAN-mode http keeps working.
+    loginCookieSecure: () => cookieSecure(),
     authorizeAdmin,
     logger,
     ...(opts.fetch ? { fetch: opts.fetch } : {}),

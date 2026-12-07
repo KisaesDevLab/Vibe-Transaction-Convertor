@@ -13,10 +13,15 @@ the first-admin `/register` page. Design record: [ADR-027](adrs/ADR-027-vibe-aut
 | `both`      | yes                               | yes        | Use this while staff move over.                         |
 | `oidc_only` | break-glass only (`/login/local`) | yes        | Refuses to start without an active break-glass account. |
 
-The mode comes from `VIBE_AUTH_MODE`. An admin can override it, and the
-identity-provider fields, at **Admin → Authentication**. That page refuses to
-switch to `oidc_only` until a test sign-in has succeeded and the break-glass
-account exists.
+The mode comes from `VIBE_AUTH_MODE`. Without `VIBE_OIDC_CLIENT_ID` in the
+environment, an admin can set the mode and the identity-provider fields at
+**Admin → Authentication**. Once the environment sets `VIBE_OIDC_CLIENT_ID`
+(as the Appliance does), the issuer, client ID and secret come from the
+environment only and the page shows them read-only; with `VIBE_AUTH_MODE` set
+too, the page shows the mode read-only and refuses a change (on the Appliance:
+`sudo vibe identity mode vibe-tx-converter <mode>`). The page refuses to switch
+to `oidc_only` until a test sign-in has succeeded and the break-glass account
+exists.
 
 ## On the Vibe Appliance
 
@@ -85,6 +90,21 @@ See `.env.example` for the full list.
 - `/auth/*` routes sit behind the same CSRF guard as `/api/*`. The one
   exception is `POST /auth/oidc/backchannel`, which is authenticated by the
   identity provider's signed logout token.
+- Login CSRF (vibe-auth 1.0.28): `/auth/oidc/start` sets a short-lived,
+  per-sign-in cookie (`vibe_auth_login_*`, HttpOnly, SameSite=Lax, path =
+  the callback path) and the callback refuses a browser that does not bring
+  it ("Start sign-in again", audited as `browser_mismatch`). It is `Secure`
+  exactly when the session cookie is (`SESSION_SECURE`). Start and callback
+  must therefore happen in the same browser on the same host name: a person
+  who starts on an alias of the public URL (a LAN IP instead of the host
+  name) is refused. Scripts that walk the sign-in redirects need a cookie jar.
+- **Test connection** on the Authentication page signs the admin in again at
+  the identity provider. authentik answers that by replacing its own session
+  and sending a back-channel logout for the old one; the app holds that logout
+  and moves the admin's SSO session to the new one (`rebindIdentity`), so the
+  admin stays signed in. The app has no step-up re-authentication. An admin
+  who runs the test from a password session, with an account linked to the
+  same Vibe Auth identity, may still find their sessions ended afterwards.
 - The app's own CSP is unchanged: the browser is redirected to the identity
   provider and never fetches from it. The few HTML pages the engine serves
   itself ("signed out", sign-in error, test-connection popup) carry their own
@@ -102,5 +122,6 @@ See `.env.example` for the full list.
   `apps/api/src/vibeAuthAdapter.ts` (break-glass CLI), migration
   `0018_vibe_auth.sql`.
 - Tests: `apps/api/src/routes/sso.test.ts` runs the full flow against an
-  in-process fake identity provider (needs `DATABASE_URL`).
+  in-process fake identity provider (needs `DATABASE_URL`); its browser walk
+  carries the sign-in cookie from start to callback like a real browser.
 - Break-glass CLI in dev: `cd apps/api && pnpm build && pnpm exec vibe-auth breakglass status --json`.
