@@ -24,7 +24,7 @@
     "appliance:remove": "tsx src/scripts/remove-from-appliance.ts"
   },
   "dependencies": {
-    "@kisaesdevlab/vibe-auth": "^1.0.14",
+    "@kisaesdevlab/vibe-auth": "^1.0.28",
     "@vibe-tx-converter/exporters": "workspace:*",
     "@vibe-tx-converter/extractor": "workspace:*",
     "@vibe-tx-converter/fidir": "workspace:*",
