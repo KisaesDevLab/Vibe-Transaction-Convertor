@@ -6,9 +6,16 @@
 // JIT-provisions with the mapped role and an ordinary cookie session;
 // back-channel logout is accepted without a CSRF token and ends the
 // session; oidc_only refuses local login and registration except for
-// break-glass; the Appliance path prefix is handled.
+// break-glass; the Appliance path prefix is handled; the per-sign-in
+// login-CSRF cookie (vibe-auth 1.0.28) is set by start, required by the
+// callback and cleared after it.
 
-import { breakglassEnsure, makeAudit, type VibeAuth } from '@kisaesdevlab/vibe-auth';
+import {
+  LOGIN_COOKIE_PREFIX,
+  breakglassEnsure,
+  makeAudit,
+  type VibeAuth,
+} from '@kisaesdevlab/vibe-auth';
 import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Express } from 'express';
@@ -93,23 +100,46 @@ live('Vibe Auth SSO (live Postgres, fake IdP)', () => {
   // A fixed Host: each request(app) listens on a fresh port, and without
   // VIBE_OIDC_PUBLIC_URL the engine derives redirect URIs from the request
   // origin, which must match between start and callback (as in a browser).
-  const ssoSignIn = async (app: Express, prefix = '', startQuery = '') => {
-    const start = await request(app)
+  // Like a browser, it carries the per-sign-in cookie start sets
+  // (vibe-auth 1.0.28 login CSRF binding) to the callback, honouring its Path.
+  // `cookie`: a product session the browser already holds (Test connection).
+  const ssoWalk = async (app: Express, prefix = '', startQuery = '', cookie?: string) => {
+    const startReq = request(app)
       .get(`${prefix}/auth/oidc/start${startQuery}`)
       .set('Host', 'tx.test');
+    const start = await (cookie ? startReq.set('Cookie', cookie) : startReq);
     expect(start.status).toBe(302);
+    const loginCookies = setCookies(start).filter((c) => c.startsWith(LOGIN_COOKIE_PREFIX));
     const authorize = await fetch(start.headers.location as string, { redirect: 'manual' });
     expect(authorize.status).toBe(302);
     const back = new URL(authorize.headers.get('location') as string);
     expect(back.pathname).toBe(`${prefix}/auth/oidc/callback`);
-    return request(app)
-      .get(back.pathname + back.search)
-      .set('Host', 'tx.test');
+    const jar = loginCookies
+      .filter((c) => {
+        const path = /;\s*Path=([^;]+)/i.exec(c)?.[1] ?? '/';
+        return back.pathname === path || back.pathname.startsWith(path.replace(/\/?$/, '/'));
+      })
+      .map((c) => c.split(';')[0]!);
+    const callback = (withCookie = true) => {
+      const r = request(app)
+        .get(back.pathname + back.search)
+        .set('Host', 'tx.test');
+      const sent = [...(withCookie ? jar : []), ...(cookie ? [cookie] : [])];
+      return sent.length > 0 ? r.set('Cookie', sent.join('; ')) : r;
+    };
+    return { start, loginCookies, jar, callback };
   };
 
+  const ssoSignIn = async (app: Express, prefix = '', startQuery = '') =>
+    (await ssoWalk(app, prefix, startQuery)).callback();
+
+  const setCookies = (res: request.Response): string[] =>
+    ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+
   const sessionCookie = (res: request.Response): string => {
-    const raw = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
-    const hit = raw.map((c) => c.split(';')[0] ?? '').find((c) => c.startsWith(SESSION_COOKIE));
+    const hit = setCookies(res)
+      .map((c) => c.split(';')[0] ?? '')
+      .find((c) => c.startsWith(SESSION_COOKIE));
     if (!hit) throw new Error('no session cookie set');
     return hit;
   };
@@ -255,10 +285,84 @@ live('Vibe Auth SSO (live Postgres, fake IdP)', () => {
     expect(noCsrf.status).toBe(403);
   });
 
+  // Runs `fn` with SESSION_SECURE set (cookie-flags reads it per request).
+  const withSessionSecure = async (value: string, fn: () => Promise<void>) => {
+    const prev = process.env.SESSION_SECURE;
+    process.env.SESSION_SECURE = value;
+    try {
+      await fn();
+    } finally {
+      if (prev === undefined) delete process.env.SESSION_SECURE;
+      else process.env.SESSION_SECURE = prev;
+    }
+  };
+
+  it('the sign-in cookie flows from start to callback and is spent there', async () => {
+    const { app } = await buildApp('both');
+    let walk!: Awaited<ReturnType<typeof ssoWalk>>;
+    await withSessionSecure('false', async () => {
+      walk = await ssoWalk(app);
+    });
+
+    // start: one HttpOnly, SameSite=Lax cookie scoped to the callback path,
+    // not Secure while SESSION_SECURE is off (as the session cookie).
+    expect(walk.loginCookies).toHaveLength(1);
+    const set = walk.loginCookies[0]!;
+    expect(set).toMatch(/Path=\/auth\/oidc\/callback(;|$)/);
+    expect(set).toMatch(/HttpOnly/);
+    expect(set).toMatch(/SameSite=Lax/);
+    expect(set).not.toMatch(/;\s*Secure/);
+    expect(walk.jar).toHaveLength(1);
+
+    // callback with it: signed in, and the sign-in cookie is cleared next to
+    // the session cookie the session adapter set.
+    const cb = await walk.callback();
+    expect(cb.status).toBe(302);
+    expect(cb.headers.location).toBe('/');
+    const name = walk.jar[0]!.split('=')[0]!;
+    const cleared = setCookies(cb).find((c) => c.startsWith(`${name}=`));
+    expect(cleared).toMatch(/Max-Age=0/);
+    expect((await request(app).get('/api/auth/me').set('Cookie', sessionCookie(cb))).status).toBe(
+      200,
+    );
+
+    // The state is spent: replaying the same callback signs nobody in.
+    const replay = await walk.callback();
+    expect(replay.status).toBe(400);
+    expect(setCookies(replay).some((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBe(false);
+  });
+
+  it('a callback opened in a browser that did not start the sign-in is refused (login CSRF)', async () => {
+    const { app } = await buildApp('both');
+    const walk = await ssoWalk(app);
+
+    const cb = await walk.callback(false);
+    expect(cb.status).toBe(401);
+    expect(cb.text).toMatch(/Start sign-in again/);
+    expect(setCookies(cb).some((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBe(false);
+    const [alice] = await getDb().select().from(users).where(eq(users.email, 'alice@firm.test'));
+    expect(alice).toBeUndefined();
+
+    const failures = await getDb()
+      .select({ payload: auditLog.payload })
+      .from(auditLog)
+      .where(eq(auditLog.action, 'vibe.auth.login.failure'));
+    expect(JSON.stringify(failures)).toMatch(/browser_mismatch/);
+  });
+
+  it('the sign-in cookie is Secure exactly when SESSION_SECURE makes the session cookie Secure', async () => {
+    const { app } = await buildApp('both');
+    await withSessionSecure('true', async () => {
+      const walk = await ssoWalk(app);
+      expect(walk.loginCookies[0]).toMatch(/;\s*Secure/);
+    });
+  });
+
   it('an unsafe return_to is dropped: sign-in ends on the default path, not off-site', async () => {
     const { app } = await buildApp('both');
-    // The engine alone accepts this as `/\t/evil.example/x`; browsers strip
-    // the tab from Location and land on https://evil.example/x.
+    // `/\t/evil.example/x`: browsers strip the tab from Location and would
+    // land on https://evil.example/x. Refused by our guard and, since
+    // vibe-auth 1.0.27, by the engine too.
     const cb = await ssoSignIn(app, '', '?return_to=/%09/evil.example/x');
     expect(cb.status).toBe(302);
     expect(cb.headers.location).toBe('/');
@@ -288,6 +392,51 @@ live('Vibe Auth SSO (live Postgres, fake IdP)', () => {
       .send({ logout_token: token });
     expect(bc.status).toBe(200);
 
+    expect((await request(app).get('/api/auth/me').set('Cookie', cookie)).status).toBe(401);
+  });
+
+  it('Test connection keeps an SSO admin signed in when the IdP replaces its session', async () => {
+    const { app } = await buildApp('both');
+    idp.user = {
+      sub: 'sub-pam',
+      email: 'pam@firm.test',
+      email_verified: true,
+      name: 'Pam Partner',
+      groups: ['vibe-partner'],
+      sid: 'sid-pam-1',
+    };
+    const cookie = sessionCookie(await ssoSignIn(app));
+    expect((await request(app).get('/api/auth/me').set('Cookie', cookie)).body.user.role).toBe(
+      'admin',
+    );
+
+    // authentik answers prompt=login with a new session and logs the old one
+    // out over the back channel before the callback arrives.
+    const walk = await ssoWalk(app, '', '?test=1', cookie);
+    idp.user = { ...idp.user, sid: 'sid-pam-2' };
+    const held = await request(app)
+      .post('/auth/oidc/backchannel')
+      .type('form')
+      .send({ logout_token: await idp.logoutToken({ sub: 'sub-pam', sid: 'sid-pam-1' }) });
+    expect(held.status).toBe(200);
+    expect((await request(app).get('/api/auth/me').set('Cookie', cookie)).status).toBe(200);
+
+    const result = await walk.callback();
+    expect(result.status).toBe(200);
+    expect(result.text).toMatch(/Signed in as pam@firm\.test/);
+
+    // Still signed in, now on the IdP's new session…
+    expect((await request(app).get('/api/auth/me').set('Cookie', cookie)).status).toBe(200);
+    const [pam] = await getDb().select().from(users).where(eq(users.email, 'pam@firm.test'));
+    const rows = await getDb().select().from(sessions).where(eq(sessions.userId, pam!.id));
+    expect(rows.map((r) => r.oidcSid)).toEqual(['sid-pam-2']);
+
+    // …which still ends the product session when the IdP ends it.
+    const bc = await request(app)
+      .post('/auth/oidc/backchannel')
+      .type('form')
+      .send({ logout_token: await idp.logoutToken({ sub: 'sub-pam', sid: 'sid-pam-2' }) });
+    expect(bc.status).toBe(200);
     expect((await request(app).get('/api/auth/me').set('Cookie', cookie)).status).toBe(401);
   });
 
@@ -403,7 +552,10 @@ live('Vibe Auth SSO (live Postgres, fake IdP)', () => {
     expect(status.status).toBe(200);
     expect(status.body.oidc.startPath).toBe(`${prefix}/auth/oidc/start`);
 
-    const cb = await ssoSignIn(app, prefix);
+    const walk = await ssoWalk(app, prefix);
+    // The sign-in cookie's Path is the callback as the browser sees it.
+    expect(walk.loginCookies[0]).toMatch(new RegExp(`Path=${prefix}/auth/oidc/callback(;|$)`));
+    const cb = await walk.callback();
     expect(cb.status).toBe(302);
     expect(cb.headers.location).toBe(`${prefix}/`);
     const me = await request(app).get(`${prefix}/api/auth/me`).set('Cookie', sessionCookie(cb));
