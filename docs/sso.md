@@ -98,6 +98,18 @@ See `.env.example` for the full list.
   must therefore happen in the same browser on the same host name: a person
   who starts on an alias of the public URL (a LAN IP instead of the host
   name) is refused. Scripts that walk the sign-in redirects need a cookie jar.
+- Identity provider down or slow (vibe-auth 1.0.30): `/auth/oidc/start` and
+  `/auth/status` probe the provider first; when it does not answer, start
+  sends the browser back to `/login?vibe_auth_error=idp_unreachable` and the
+  sign-in page says so (in `both`, sign in with a password instead) rather
+  than leaving the browser on a blank 502. The callback's token exchange,
+  key fetch and userinfo wait `VIBE_OIDC_TIMEOUT_MS` (default 15000) and
+  retry once when nothing answered, then fail with `idp_timeout` /
+  `idp_unreachable` ("start sign-in again").
+- The access log keeps tokens out: the request URL's `code`, `state` and
+  token parameters are censored, Cookie and Set-Cookie are redacted, and a
+  redirect's Location is logged without its query string or fragment
+  (sign-out's carries the ID token as `id_token_hint`).
 - **Test connection** on the Authentication page signs the admin in again at
   the identity provider. authentik answers that by replacing its own session
   and sending a back-channel logout for the old one; the app holds that logout

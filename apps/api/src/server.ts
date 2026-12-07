@@ -3,7 +3,8 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import helmet from 'helmet';
-import { pinoHttp } from 'pino-http';
+import type { Logger } from 'pino';
+import { pinoHttp, type Options as HttpLogOptions } from 'pino-http';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,37 @@ const SECRET_QUERY_PARAM =
   /([?&](?:code|state|session_state|id_token|access_token|refresh_token|token)=)[^&#]*/gi;
 export const redactUrlSecrets = (url: unknown): unknown =>
   typeof url === 'string' ? url.replace(SECRET_QUERY_PARAM, '$1[redacted]') : url;
+
+// A redirect's Location can carry a token in its query or fragment: sign-out
+// sends the browser to the IdP's end-session endpoint with id_token_hint (the
+// ID token), and start to the authorize endpoint with state and nonce. Keep
+// the path, drop the rest. pino-http's res serializer logs every response
+// header; Set-Cookie is censored by logRedact.
+export const scrubLocation = (url: string): string => {
+  const cut = url.search(/[?#]/);
+  return cut === -1 ? url : `${url.slice(0, cut)}${url[cut]}[redacted]`;
+};
+
+// pino-http options for the access log. Exported so the test can run a request
+// through them into a captured logger.
+export const httpLogOptions = (log: Logger): HttpLogOptions => ({
+  logger: log,
+  customProps: (req) => ({ requestId: (req as express.Request).requestId }),
+  serializers: {
+    req: (req) => ({ method: req.method, url: redactUrlSecrets(req.url) }),
+    res: (res: { statusCode?: number; headers?: Record<string, unknown> }) => {
+      const location = res.headers?.location;
+      if (location === undefined) return res;
+      return {
+        ...res,
+        headers: {
+          ...res.headers,
+          location: typeof location === 'string' ? scrubLocation(location) : '[redacted]',
+        },
+      };
+    },
+  },
+});
 
 export const createApp = (opts: CreateAppOptions = {}): Express => {
   const app = express();
@@ -103,15 +135,7 @@ export const createApp = (opts: CreateAppOptions = {}): Express => {
   app.use(cookieParser(process.env.SESSION_SECRET));
   app.use(express.json({ limit: '1mb' }));
 
-  app.use(
-    pinoHttp({
-      logger,
-      customProps: (req) => ({ requestId: (req as express.Request).requestId }),
-      serializers: {
-        req: (req) => ({ method: req.method, url: redactUrlSecrets(req.url) }),
-      },
-    }),
-  );
+  app.use(pinoHttp(httpLogOptions(logger)));
 
   // loadSession runs first so the rate limiter can tell authenticated
   // requests (high per-user limit) from anonymous ones (tight per-IP
